@@ -105,7 +105,9 @@ runs:
       env:
         INPUT_PONGO_VERSION: ${{ inputs.pongo_version }}
       run: |
-        if [ "$(printf '%s' "$INPUT_PONGO_VERSION")" == "latest" ]; then
+        # same as in the 'Pongo version' step, which already validated the value
+        PONGO_REF="$(printf '%s' "$INPUT_PONGO_VERSION")"
+        if [ "$PONGO_REF" == "latest" ]; then
           # latest released version; find it and checkout
           pushd "$GITHUB_WORKSPACE/kong-pongo/"
           git checkout $(git describe --tags --abbrev=0)
