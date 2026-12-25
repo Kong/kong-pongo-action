@@ -57,9 +57,15 @@ jobs:
 
 ## History
 
+#### Version 1.1.0 (released 25-Dec-2026)
+
+- feat: add support for the GitHub Actions cache, see the `cache` input
+- fix: improve the handling of input values
+- fix: a JSON `license` input was not exported correctly
+
 #### Version 1.0.3 (released 28-Aug-2024)
 
- -  fix: conditional syntax errors in `steps[*].if` 
+ - fix: conditional syntax errors in `steps[*].if`
 
 #### Version 1.0.2 (released 26-Feb-2023)
 

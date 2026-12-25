@@ -70,14 +70,24 @@ runs:
   steps:
     - name: Pongo version
       id: pongo_ref
+      # Pass inputs via 'env', do not interpolate them into the scripts.
+      env:
+        INPUT_PONGO_VERSION: ${{ inputs.pongo_version }}
       run: |
-        if [ "${{ inputs.pongo_version }}" == "latest" ]; then
+        # strip trailing newlines, the value must be a single line
+        PONGO_REF="$(printf '%s' "$INPUT_PONGO_VERSION")"
+        if [[ "$PONGO_REF" == *[$'\r\n']* ]]; then
+          echo "::error::input 'pongo_version' must be a single line"
+          exit 1
+        fi
+
+        if [ "$PONGO_REF" == "latest" ]; then
           # latest released version; fetch full git history and branches
           echo "fetch=0" >> $GITHUB_OUTPUT
         else
           # specific version/branch; fetch single commit on that tag/version
           echo "fetch=1" >> $GITHUB_OUTPUT
-          echo "ref=${{ inputs.pongo_version }}" >> $GITHUB_OUTPUT
+          echo "ref=$PONGO_REF" >> $GITHUB_OUTPUT
         fi
       shell: bash
 
@@ -92,8 +102,10 @@ runs:
 
 
     - name: Install Pongo
+      env:
+        INPUT_PONGO_VERSION: ${{ inputs.pongo_version }}
       run: |
-        if [ "${{ inputs.pongo_version }}" == "latest" ]; then
+        if [ "$(printf '%s' "$INPUT_PONGO_VERSION")" == "latest" ]; then
           # latest released version; find it and checkout
           pushd "$GITHUB_WORKSPACE/kong-pongo/"
           git checkout $(git describe --tags --abbrev=0)
@@ -110,30 +122,62 @@ runs:
       # The Kong version is always exported.
       # The docker credentials are only exported if testing 'dev-ee'
       shell: bash
+      env:
+        INPUT_KONG_VERSION: ${{ inputs.kong_version }}
+        INPUT_LICENSE: ${{ inputs.license }}
+        INPUT_DOCKER_USERNAME: ${{ inputs.enterprise_nightly_docker_username }}
+        INPUT_DOCKER_PASSWORD: ${{ inputs.enterprise_nightly_docker_password }}
       run: |
-        echo "KONG_VERSION=${{ inputs.kong_version }}" >> $GITHUB_ENV
-        echo Exported KONG_VERSION=${{ inputs.kong_version }} as global environment variable
+        # Usage: export_var <env-var-name> <input-name> <value>
+        # Strips trailing newlines, the value must be a single line.
+        # Doesn't print the value, since it can be a secret.
+        function export_var {
+          local value
+          value="$(printf '%s' "$3")"
+          if [[ "$value" == *[$'\r\n']* ]]; then
+            echo "::error::input '$2' must be a single line"
+            exit 1
+          fi
+          echo "$1=$value" >> $GITHUB_ENV
+        }
 
-        INPUT_LICENSE=${{ inputs.license }}
-        if [ "$INPUT_LICENSE" == "" ]; then
-          INPUT_LICENSE="$KONG_LICENSE_DATA"
+        export_var KONG_VERSION kong_version "$INPUT_KONG_VERSION"
+        KONG_VERSION="$(printf '%s' "$INPUT_KONG_VERSION")"
+        echo "Exported KONG_VERSION=$KONG_VERSION as global environment variable"
+
+        LICENSE="$INPUT_LICENSE"
+        if [ "$LICENSE" == "" ]; then
+          LICENSE="$KONG_LICENSE_DATA"
         fi
 
-        if [ "$INPUT_LICENSE" == "" ]; then
+        # Make it a single line, newlines in JSON are insignificant whitespace
+        LICENSE="$(printf '%s' "$LICENSE" | tr '\r\n' '  ')"
+
+        # Earlier versions required single quotes around the license. Remove them
+        # for backward compatibility.
+        if [[ "$LICENSE" =~ ^[[:space:]]*\'(.*)\'[[:space:]]*$ ]]; then
+          LICENSE="${BASH_REMATCH[1]}"
+        fi
+
+        if [ "$LICENSE" == "" ]; then
           echo Not exporting KONG_LICENSE_DATA, no license provided
         else
-          echo ::add-mask::$(jq -r '.license.signature' <<< "$INPUT_LICENSE")
-          echo ::add-mask::$(jq -r '.license.payload.license_key' <<< "$INPUT_LICENSE")
-          echo 'KONG_LICENSE_DATA<<EOF' >> $GITHUB_ENV
-          echo $INPUT_LICENSE >> $GITHUB_ENV
-          echo 'EOF' >> $GITHUB_ENV
+          for field in .license.signature .license.payload.license_key; do
+            secret="$(jq -r "$field // empty" <<< "$LICENSE" 2>/dev/null || true)"
+            if [ "$secret" == "" ]; then
+              echo "::warning::could not mask '$field', the license is not valid"
+            else
+              echo "::add-mask::$secret"
+            fi
+          done
+          echo "KONG_LICENSE_DATA=$LICENSE" >> $GITHUB_ENV
           echo Exported KONG_LICENSE_DATA as global environment variable
         fi
 
         # Note: "nightly-ee" was the old name with Pongo 1.x
-        if [ "${{ inputs.kong_version }}" == "nightly-ee" ] || [ "${{ inputs.kong_version }}" == "dev-ee" ]; then
-          echo "DOCKER_USERNAME=${{ inputs.enterprise_nightly_docker_username }}" >> $GITHUB_ENV
-          echo "DOCKER_PASSWORD=${{ inputs.enterprise_nightly_docker_password }}" >> $GITHUB_ENV
+        if [ "$KONG_VERSION" == "nightly-ee" ] || [ "$KONG_VERSION" == "dev-ee" ]; then
+          export_var DOCKER_USERNAME enterprise_nightly_docker_username "$INPUT_DOCKER_USERNAME"
+          export_var DOCKER_PASSWORD enterprise_nightly_docker_password "$INPUT_DOCKER_PASSWORD"
           echo Exported DOCKER_USERNAME and DOCKER_PASSWORD as global environment variables
         fi
 
